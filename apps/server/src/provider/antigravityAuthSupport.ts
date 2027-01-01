@@ -22,6 +22,7 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityUserAgentsSkillsDirectory,
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
@@ -410,7 +411,10 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const userGemini = path.join(input.userHome, ".gemini");
-    const userSkillDirectories = antigravityUserSkillDirectories(path, userGemini);
+    const userSkillDirectories = [
+      ...antigravityUserSkillDirectories(path, userGemini),
+      antigravityUserAgentsSkillsDirectory(path, input.userHome),
+    ];
     const userSkillsJson = path.join(userGemini, "config", "skills.json");
     const profileSkillsJson = path.join(input.profileDirectory, "config", "skills.json");
     const isType = (target: string, type: FileSystem.File.Type) =>

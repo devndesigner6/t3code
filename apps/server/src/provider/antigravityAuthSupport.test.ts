@@ -498,16 +498,24 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       );
 
       yield* fs.makeDirectory(cliSkills, { recursive: true });
+      const agentsSkills = path.join(userHome, ".agents", "skills");
+      yield* fs.makeDirectory(agentsSkills, { recursive: true });
       yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
       yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
       yield* prepareAntigravityProfile({ profileDirectory, userHome });
       expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
         inherits: [{ path: userSkillsJson }],
-        entries: [{ path: configSkills }, { path: cliSkills }],
+        entries: [{ path: configSkills }, { path: cliSkills }, { path: agentsSkills }],
       });
       expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
 
       yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        entries: [{ path: agentsSkills }],
+      });
+
+      yield* fs.remove(agentsSkills, { recursive: true });
       yield* prepareAntigravityProfile({ profileDirectory, userHome });
       expect(yield* fs.exists(profileSkillsJson)).toBe(false);
 

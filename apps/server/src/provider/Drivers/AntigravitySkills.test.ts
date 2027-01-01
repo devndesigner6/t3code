@@ -378,7 +378,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         const path = yield* Path.Path;
         const input = yield* makeWorkspace();
 
-        const sharedSkills = path.join(input.userHome, ".agents", "skills");
+        const sharedSkills = path.join(input.userHome, "manifest-skills");
         const keptPath = yield* writeSkill(
           path.join(sharedSkills, "yagni"),
           "---\nname: yagni\ndescription: Keep it simple.\n---\n",
@@ -479,20 +479,112 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         ]);
       }),
   );
+  it.effect("reads user skills from ~/.agents/skills and lets ~/.gemini win a name collision", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const agentsSkill = yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "shared-review"),
+        "---\nname: shared-review\ndescription: From ~/.agents/skills.\n---\n",
+      );
+      const agentsOnly = yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "agents-only"),
+        "---\nname: agents-only\ndescription: Only in ~/.agents/skills.\n---\n",
+      );
+      const geminiSkill = yield* writeSkill(
+        path.join(input.userHome, ".gemini", "config", "skills", "shared-review"),
+        "---\nname: shared-review\ndescription: From ~/.gemini.\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "agents-only",
+          description: "Only in ~/.agents/skills.",
+          path: agentsOnly,
+          scope: "user",
+          enabled: true,
+        },
+        {
+          name: "shared-review",
+          description: "From ~/.gemini.",
+          path: geminiSkill,
+          scope: "user",
+          enabled: true,
+        },
+      ]);
+      assert.notEqual(agentsSkill, geminiSkill);
+    }),
+  );
+  it.effect("lets a project skill win a name collision with ~/.agents/skills", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "shared-review"),
+        "---\nname: shared-review\ndescription: From ~/.agents/skills.\n---\n",
+      );
+      const projectSkill = yield* writeSkill(
+        path.join(input.cwd, ".agents", "skills", "shared-review"),
+        "---\nname: shared-review\ndescription: From the project.\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "shared-review",
+          description: "From the project.",
+          path: projectSkill,
+          scope: "project",
+          enabled: true,
+        },
+      ]);
+    }),
+  );
+  it.effect("lets a skills.json skill win a name collision with ~/.agents/skills", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "shared-review"),
+        "---\nname: shared-review\ndescription: From ~/.agents/skills.\n---\n",
+      );
+      const manifestSkill = yield* writeSkill(
+        path.join(input.userHome, "manifest-skills", "shared-review"),
+        "---\nname: shared-review\ndescription: From skills.json.\n---\n",
+      );
+      const globalConfigDir = path.join(input.userHome, ".gemini", "config");
+      yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(globalConfigDir, "skills.json"),
+        JSON.stringify({ entries: [{ path: path.join(input.userHome, "manifest-skills") }] }),
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "shared-review",
+          description: "From skills.json.",
+          path: manifestSkill,
+          scope: "user",
+          enabled: true,
+        },
+      ]);
+    }),
+  );
+
   it.effect("expands ~/ paths in skills.json against the user's home, as agy 1.5.30+ does", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const skillPath = yield* writeSkill(
-        path.join(input.userHome, ".agents", "skills", "yagni"),
+        path.join(input.userHome, "shared-skills", "yagni"),
         "---\nname: yagni\n---\n",
       );
       const globalConfigDir = path.join(input.userHome, ".gemini", "config");
       yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
       yield* fileSystem.writeFileString(
         path.join(globalConfigDir, "skills.json"),
-        JSON.stringify({ entries: [{ path: "~/.agents/skills" }] }),
+        JSON.stringify({ entries: [{ path: "~/shared-skills" }] }),
       );
 
       assert.deepEqual(yield* discoverAntigravitySkills(input), [

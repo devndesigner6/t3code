@@ -25,7 +25,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Global ~/.gemini skill directories; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** Global ~/.gemini skill directories. ~/.agents/skills is a separate user root. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -34,6 +34,11 @@ export function antigravityUserSkillDirectories(
     path.join(geminiHome, "config", "skills"),
     path.join(geminiHome, "antigravity-cli", "skills"),
   ];
+}
+
+/** User-global Agent Skills. agy reads this folder after project skills and ~/.gemini. */
+export function antigravityUserAgentsSkillsDirectory(path: Path.Path, userHome: string): string {
+  return path.join(userHome, ".agents", "skills");
 }
 
 /** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
@@ -527,6 +532,12 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       0,
     );
   }
+  // agy ranks ~/.agents/skills below workspace skills, ~/.gemini, and skills.json.
+  yield* scanDirectory(
+    antigravityUserAgentsSkillsDirectory(path, input.userHome),
+    "user",
+    "agent-root",
+  );
 
   /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
   const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
