@@ -4579,6 +4579,100 @@ export const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         );
 
+  const refuseForeignPullRequestCheckout = Effect.fn("GitManager.refuseForeignPullRequestCheckout")(
+    function* (
+      cwd: string,
+      pullRequest: {
+        readonly url: string;
+        readonly headRepositoryNameWithOwner?: string | null | undefined;
+      },
+      provider: SourceControlProvider.SourceControlProvider["Service"],
+    ) {
+      const pullRequestKey = pullRequestRepositoryKey(pullRequest.url);
+      if (pullRequestKey === null) return;
+      const canonicalPullRequestKey =
+        sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey);
+      const expected = new Set([canonicalPullRequestKey]);
+      const host = canonicalPullRequestKey.slice(0, canonicalPullRequestKey.indexOf("/"));
+      const headRepository = pullRequest.headRepositoryNameWithOwner?.trim();
+      if (headRepository) {
+        expected.add(
+          sourceControlDefinitions.canonicalRepositoryKey(
+            `${host}/${headRepository}`.toLowerCase(),
+          ),
+        );
+      }
+      const remoteNames = yield* readLookupRemotes(
+        cwd,
+        "GitManager.preparePullRequestThread.remotes",
+      );
+      const remotes: Array<{ readonly key: string; readonly repository: string }> = [];
+      for (const remoteName of remoteNames) {
+        const remote = yield* resolveRemoteRepositoryContext(cwd, remoteName);
+        if (remote.remoteUrlKey !== null && remote.repositoryNameWithOwner !== null) {
+          remotes.push({
+            key: sourceControlDefinitions.canonicalRepositoryKey(remote.remoteUrlKey),
+            repository: remote.repositoryNameWithOwner,
+          });
+        }
+      }
+      // A pull request on another forge can be checked out from this repository's worktree.
+      // Only refuse when this checkout already has a remote on the pull request's host.
+      const sameHostRemotes = remotes.filter((remote) => remote.key.startsWith(`${host}/`));
+      if (
+        sameHostRemotes.length === 0 ||
+        sameHostRemotes.some((remote) => expected.has(remote.key))
+      ) {
+        return;
+      }
+
+      // Names miss a renamed repository and a fork whose name no longer matches upstream.
+      // Ask the host, and compare the clone URL it returns so a rename still matches.
+      const lookup = (repository: string) =>
+        provider
+          .getRepositoryCloneUrls({ cwd, repository, host })
+          .pipe(Effect.orElseSucceed(() => null));
+      const sameRepository = (
+        left: { readonly url: string; readonly sshUrl: string } | null,
+        right: { readonly url: string; readonly sshUrl: string } | null,
+      ) =>
+        left !== null && right !== null && (left.url === right.url || left.sshUrl === right.sshUrl);
+      const repositoryRoot = (found: {
+        readonly nameWithOwner: string;
+        readonly forkOf?: string | undefined;
+      }) => (found.forkOf ?? found.nameWithOwner).toLowerCase();
+      const pullRequestRepository =
+        sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link.repository ??
+        pullRequestKey.slice(pullRequestKey.indexOf("/") + 1);
+      const base = yield* lookup(pullRequestRepository);
+      const head =
+        headRepository === undefined || headRepository.length === 0
+          ? null
+          : yield* lookup(headRepository);
+      const roots = new Set(
+        [base, head].flatMap((found) => (found === null ? [] : [repositoryRoot(found)])),
+      );
+      for (const remote of sameHostRemotes) {
+        const found = yield* lookup(remote.repository);
+        if (found === null) continue;
+        if (
+          sameRepository(found, base) ||
+          sameRepository(found, head) ||
+          roots.has(repositoryRoot(found))
+        ) {
+          return;
+        }
+      }
+
+      const repository = pullRequestKey.slice(pullRequestKey.indexOf("/") + 1);
+      return yield* new GitManagerError({
+        operation: "preparePullRequestThread",
+        cwd,
+        detail: `This checkout is not a checkout of ${repository}.`,
+      });
+    },
+  );
+
   const preparePullRequestThread: GitManager["Service"]["preparePullRequestThread"] = Effect.fn(
     "preparePullRequestThread",
   )(function* (input) {
@@ -4610,6 +4704,9 @@ export const make = Effect.gen(function* () {
         reference: normalizedReference,
       });
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
+      // A host can read a pull request through any checkout. Checking it out still has to
+      // happen in a checkout of that repository, or of the fork the head lives in.
+      yield* refuseForeignPullRequestCheckout(input.cwd, pullRequestSummary, provider);
 
       if (input.mode === "local") {
         yield* ensureNoTrackedChanges(input.cwd, pullRequest.number);

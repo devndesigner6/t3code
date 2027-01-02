@@ -772,6 +772,27 @@ describe("GitHubSourceControlProvider writes", () => {
         url: "https://code.example.test/me/notes",
         sshUrl: "git@code.example.test:me/notes.git",
       });
+
+      const forked = yield* makeProvider({
+        rest: () =>
+          Effect.succeed(
+            restResponse({
+              full_name: "me/renamed-fork",
+              html_url: "https://github.com/me/renamed-fork",
+              ssh_url: "git@github.com:me/renamed-fork.git",
+              source: { full_name: "pingdotgg/codething-mvp" },
+            }),
+          ),
+      });
+      assert.deepStrictEqual(
+        yield* forked.getRepositoryCloneUrls({ cwd: "/repo", repository: "me/renamed-fork" }),
+        {
+          nameWithOwner: "me/renamed-fork",
+          url: "https://github.com/me/renamed-fork",
+          sshUrl: "git@github.com:me/renamed-fork.git",
+          forkOf: "pingdotgg/codething-mvp",
+        },
+      );
       assert.deepStrictEqual(requests, [
         "code.example.test GET user",
         "code.example.test GET repos/me/notes",
